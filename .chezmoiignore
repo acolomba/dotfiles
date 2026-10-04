@@ -12,3 +12,6 @@ scripts/
 {{ if ne .chezmoi.os "darwin" }}
 .hammerspoon/
 {{ end }}
+{{ if ne (dig "id" "" .chezmoi.osRelease) "bazzite" }}
+.local/bin/smerge
+{{ end }}
