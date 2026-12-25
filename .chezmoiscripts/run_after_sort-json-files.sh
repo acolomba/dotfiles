@@ -54,6 +54,6 @@ chezmoi managed | while IFS= read -r target; do
   # format the source too; run from the repo so its biome.json is the config root
   src="$(czm source-path "$file" 2>/dev/null || true)"
   case "$src" in
-    *.json) [ -f "$src" ] && (cd "$source_dir" && biome_fmt "$src" $extra) ;;
+    *.json) [ -f "$src" ] && (cd "$source_dir" && biome_fmt "$(realpath "$src")" $extra) ;;
   esac
 done

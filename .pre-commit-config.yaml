@@ -12,5 +12,5 @@ repos:
     rev: v2.5.2
     hooks:
       - id: biome-check
-        additional_dependencies: ["@biomejs/biome@2.5.2"]
+        additional_dependencies: ["@biomejs/biome@2.6.12"]
         files: \.json$
