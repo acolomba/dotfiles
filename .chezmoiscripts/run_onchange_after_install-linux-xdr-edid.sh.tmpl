@@ -1,0 +1,19 @@
+{{ if and (eq .chezmoi.os "linux") (eq (dig "id" "" .chezmoi.osRelease) "bazzite") -}}
+#!/usr/bin/env bash
+# Installs the Pro Display XDR 6K EDID override (see conf/linux-xdr-edid).
+# linux-xdr-edid hash: {{ include "conf/linux-xdr-edid/linux-xdr-edid" | sha256sum }}
+# service hash: {{ include "conf/linux-xdr-edid/linux-xdr-edid.service" | sha256sum }}
+# rules hash: {{ include "conf/linux-xdr-edid/99-linux-xdr-edid.rules" | sha256sum }}
+set -euo pipefail
+
+src={{ joinPath .chezmoi.sourceDir "conf/linux-xdr-edid" | quote }}
+
+sudo install -D -m 0755 "$src/linux-xdr-edid" /usr/local/libexec/linux-xdr-edid
+sudo install -D -m 0644 "$src/linux-xdr-edid.service" /etc/systemd/system/linux-xdr-edid.service
+sudo install -D -m 0644 "$src/99-linux-xdr-edid.rules" /etc/udev/rules.d/99-linux-xdr-edid.rules
+sudo restorecon -R /usr/local/libexec /etc/systemd/system/linux-xdr-edid.service /etc/udev/rules.d/99-linux-xdr-edid.rules
+sudo systemctl daemon-reload
+sudo udevadm control --reload
+# Started by the XDR USB device from now on; also apply now (takes effect on next connect).
+sudo /usr/local/libexec/linux-xdr-edid add
+{{- end }}

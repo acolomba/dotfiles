@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Overrides the Apple Pro Display XDR's EDID on the RTX 2080 Ti so it can run 6016x3384@60.
+
+Turing does at most 4 DSC slices per head, and the XDR needs 8 for 6K (max
+slice width 1280). NVKMS only splits a mode across two heads (8 slices) when
+its pixel clock exceeds one head's limit (~1.36 GHz); native 6K@60 is
+1286 MHz, so it gets rejected. The override widens horizontal blanking of the
+6K@60 timing (htotal 6096 -> 6640, pclk 1400.76 MHz) while keeping the line
+rate and vertical timing identical, which forces the two-head path.
+
+The display's EDID varies with its preset (e.g. HDR is only advertised in the
+XDR preset), so the override is built from the live EDID each time; only the
+6K@60 timing is changed.
+
+Invoked by udev when the XDR's USB device appears (add) or goes away (remove).
+The override is only written, never followed by a reprobe: switching modes on a
+live display (6K dual-head -> 5K) hung the GPU's GSP firmware (Xid 119). At
+boot it's in place before KWin starts; on hotplug the DP link-up probes it.
+"""
+import glob
+import os
+import subprocess
+import sys
+import time
+
+GPU_IDS = ("0x10de", "0x1e04", "0x1043", "0x8687")  # vendor, device, subsystem vendor, subsystem device
+XDR_EDID_ID = bytes.fromhex("06102dae")             # EDID bytes 8-11: manufacturer APP, product 0xAE2D
+
+# DisplayID type I timing for 6016x3384@60: native, and with htotal 6640 / pclk 1400.76 MHz.
+NATIVE_6K = bytes.fromhex("58f601847f174f0007801f00370d830075000700")
+PATCHED_6K = ((140076 - 1).to_bytes(3, "little")              # pclk in 10 kHz units, minus one
+              + NATIVE_6K[3:6]
+              + (6640 - 6016 - 1).to_bytes(2, "little")      # hblank minus one
+              + NATIVE_6K[8:])
+
+
+def log(msg):
+    print(f"linux-xdr-edid: {msg}", flush=True)
+
+
+def read(path, mode="r"):
+    try:
+        with open(path, mode) as f:
+            return f.read()
+    except OSError:
+        return b"" if "b" in mode else ""
+
+
+def write(path, data):
+    with open(path, "wb" if isinstance(data, bytes) else "w") as f:
+        f.write(data)
+
+
+def patch(edid):
+    """Returns the EDID with the 6K@60 timing replaced and checksums fixed, or None."""
+    if NATIVE_6K not in edid:
+        return None
+    e = bytearray(edid.replace(NATIVE_6K, PATCHED_6K))
+    for b in range(1, len(e) // 128):
+        base = b * 128
+        if e[base] == 0x70:  # DisplayID extension: section checksum follows the payload
+            end = base + 5 + e[base + 2]
+            e[end] = -sum(e[base + 1:end]) & 0xFF
+        e[base + 127] = -sum(e[base:base + 127]) & 0xFF
+    return bytes(e)
+
+
+def debugfs_dir(card, name):
+    """Returns the debugfs directory of a connector, e.g. /sys/kernel/debug/dri/1/DP-1."""
+    if not os.path.ismount("/sys/kernel/debug"):
+        subprocess.run(["mount", "-t", "debugfs", "debugfs", "/sys/kernel/debug"], check=True)
+    pci = os.path.basename(os.path.realpath(f"{card}/device"))
+    for d in glob.glob("/sys/kernel/debug/dri/*/"):
+        if f"dev={pci}" in read(f"{d}name") and os.path.isdir(d + name):
+            return d + name
+    d = f"/sys/kernel/debug/dri/{card.rsplit('card', 1)[1]}/{name}"  # older layout: DRM minor only
+    return d if os.path.isdir(d) else None
+
+
+def connectors():
+    """Yields (card, connector sysfs dir, connector name) for each connector of a matching GPU."""
+    for card in glob.glob("/sys/class/drm/card[0-9]"):
+        ids = tuple(read(f"{card}/device/{f}").strip()
+                    for f in ("vendor", "device", "subsystem_vendor", "subsystem_device"))
+        if ids != GPU_IDS:
+            continue
+        prefix = os.path.basename(card) + "-"
+        for conn in glob.glob(f"{card}/{prefix}*"):
+            yield card, conn, os.path.basename(conn)[len(prefix):]
+
+
+def apply():
+    """Applies the override to connected XDRs; returns whether any was found."""
+    found = False
+    for card, conn, name in connectors():
+        edid = read(f"{conn}/edid", "rb")
+        if read(f"{conn}/status").strip() != "connected" or edid[8:12] != XDR_EDID_ID:
+            continue
+        found = True
+        if PATCHED_6K in edid:
+            log(f"{name}: override already active")
+            continue
+        patched = patch(edid)
+        d = debugfs_dir(card, name)
+        if patched is None or d is None:
+            log(f"{name}: {'unrecognized 6K timing' if patched is None else 'no debugfs dir'}, skipping")
+            continue
+        write(f"{d}/edid_override", patched)
+        log(f"{name}: override applied, effective on next connect")
+    return found
+
+
+def remove():
+    for card, conn, name in connectors():
+        d = debugfs_dir(card, name)
+        if d and PATCHED_6K in read(f"{d}/edid_override", "rb"):
+            write(f"{d}/edid_override", "reset")
+            log(f"{name}: override removed")
+
+
+if __name__ == "__main__":
+    action = sys.argv[1] if len(sys.argv) > 1 else ""
+    if action == "add":
+        # The DP link can come up well after the XDR's USB hub does (e.g. at boot).
+        for _ in range(30):
+            if apply():
+                break
+            time.sleep(1)
+        else:
+            log("no XDR found on a matching GPU")
+    elif action == "remove":
+        remove()
+    else:
+        sys.exit(f"usage: {sys.argv[0]} add|remove")

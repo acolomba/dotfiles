@@ -1,0 +1,12 @@
+[Unit]
+Description=Pro Display XDR 6K EDID override
+# Pulled in by the XDR's USB device (see 99-linux-xdr-edid.rules); stopped when
+# that device goes away, which removes the override.
+StopWhenUnneeded=yes
+After=sys-kernel-debug.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/linux-xdr-edid add
+ExecStop=/usr/local/libexec/linux-xdr-edid remove

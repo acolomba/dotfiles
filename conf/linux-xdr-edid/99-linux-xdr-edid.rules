@@ -1,0 +1,4 @@
+# Apple Pro Display XDR USB hub present -> linux-xdr-edid.service applies the 6K
+# EDID override (the script only acts on the RTX 2080 Ti); the service stops,
+# removing the override, when the device goes away.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{PRODUCT}=="5ac/9243/*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="linux-xdr-edid.service"
