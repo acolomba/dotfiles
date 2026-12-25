@@ -1,0 +1,25 @@
+{{ if and (eq .chezmoi.os "linux") (eq (dig "id" "" .chezmoi.osRelease) "bazzite") -}}
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Remove Meta+B from Switch Power Profile, keeping the dedicated Battery key.
+# KDE stores active shortcuts, default shortcuts, and the action label separately.
+kwriteconfig6 --file kglobalshortcutsrc --group org_kde_powerdevil \
+    --key powerProfile $'Battery,Battery\tMeta+B,Switch Power Profile'
+
+# Update the running service too; writing its config alone does not reload bindings.
+# Without a desktop session, the saved configuration takes effect at next login.
+if [[ $(gdbus call --session --dest org.freedesktop.DBus \
+    --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.NameHasOwner org.kde.kglobalaccel 2>/dev/null) == '(true,)' ]]; then
+    # Qt::Key_Battery = 16777470; keep it as the only active shortcut.
+    gdbus call --session --dest org.kde.kglobalaccel \
+        --object-path /kglobalaccel \
+        --method org.kde.KGlobalAccel.setForeignShortcut \
+        "['org_kde_powerdevil', 'powerProfile', 'Power Management', 'Switch Power Profile']" \
+        '[16777470]' >/dev/null
+    echo "Meta+B power-profile shortcut disabled in the current KDE session."
+else
+    echo "Meta+B power-profile shortcut disabled for the next KDE session."
+fi
+{{- end }}
